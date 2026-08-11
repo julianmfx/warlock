@@ -3,6 +3,7 @@ import time
 import uuid
 
 from warlock.llm import LLMClient
+from warlock.supervisor import Supervisor
 from warlock.trace_logger import TraceLogger
 
 ROLE = """You are an orchestrator for a multi-agent data and AI platform.
@@ -17,9 +18,13 @@ Return ONLY a JSON array. Each item must have exactly two keys:
 No explanation. No markdown. No code fences. No extra keys. Only the JSON array.
 """
 
+MAX_LOOP_ITERATION = 2
+
 
 class Orchestrator:
-    def __init__(self, memory, client: LLMClient, model: str, supervisor=None):
+    def __init__(
+        self, memory, client: LLMClient, model: str, supervisor: Supervisor | None = None
+    ):
         self._memory = memory
         self._client = client
         self._model = model
@@ -61,11 +66,24 @@ class Orchestrator:
             text = text.split("\n", 1)[1].rsplit("```", 1)[0]
         return json.loads(text)
 
+    def _accept(self, trace_logger, problem, agent_name, task, output, iteration):
+        assert self._supervisor is not None
+        accepted = self._supervisor.validate(agent_name, task, output)
+        trace_logger.log(
+            problem=problem,
+            agent=agent_name,
+            task=task,
+            output=output,
+            accepted=accepted,
+            reason=self._memory.read("validation_results")[agent_name]["reason"],
+            iteration=iteration,
+        )
+        return accepted
+
     def run(self, problem):
         self._memory.write("problem_statement", problem)
         run_id = str(uuid.uuid4())
         trace_logger = TraceLogger(run_id)
-
         start = time.time()
         tasks = self.decompose(problem)
         end = time.time()
@@ -74,6 +92,7 @@ class Orchestrator:
         self._memory.patch("timing", "orchestrator", elapsed)
         self._memory.write("task_decomposition", tasks)
         for item in tasks:
+            iteration = 0
             agent = self._agents.get(item["domain"])
             if agent:
                 start = time.time()
@@ -86,22 +105,37 @@ class Orchestrator:
                     output = self._memory.read("agent_outputs")[item["domain"]]
 
                     sv_start = time.time()
-                    accepted = self._supervisor.validate(
-                        item["domain"], item["task"], output
+                    accepted = self._accept(
+                        trace_logger,
+                        problem,
+                        item["domain"],
+                        item["task"],
+                        output,
+                        iteration,
                     )
-                    trace_logger.log(
-                        problem=problem,
-                        agent=item["domain"],
-                        task=item["task"],
-                        output=output,
-                        accepted=accepted,
-                        reason=self._memory.read("validation_results")[item["domain"]][
-                            "reason"
-                        ],
-                        iteration=0,
-                    )
+                    while not accepted and iteration < MAX_LOOP_ITERATION:
+                        iteration += 1
+                        previous_answer = self._memory.read("agent_outputs")[
+                            item["domain"]
+                        ]
+                        feedback = self._memory.read("validation_results")[
+                            item["domain"]
+                        ]["reason"]
+                        agent.run(item["task"], previous_answer, feedback)
+                        output = self._memory.read("agent_outputs")[item["domain"]]
+                        accepted = self._accept(
+                            trace_logger,
+                            problem,
+                            item["domain"],
+                            item["task"],
+                            output,
+                            iteration,
+                        )
+
                     if not accepted:
-                        agent.run(item["task"])
+                        self._memory.patch("confidence", item["domain"], "low")
+                        self._memory.patch("consensus", item["domain"], "partial")
+
                     sv_end = time.time()
                     timing = self._memory.read("timing") or {}
                     sv_elapsed = round(
