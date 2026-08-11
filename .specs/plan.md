@@ -77,9 +77,8 @@ A key-value context store that all corners read from and write to. The only comm
 | `problem_statement` | The original raw input |
 | `task_decomposition` | The orchestrator's breakdown of sub-tasks |
 | `agent_outputs` | Results written by each specialist agent |
-| `consensus` | Current agreement state across the triangle |
-| `iteration` | Current loop count |
-| `confidence` | Confidence score of the final output (0.0–1.0) |
+| `consensus` | Per-agent tag (keyed by domain), patched `"partial"` only when the escape valve fires — untagged agents reached acceptance normally |
+| `confidence` | Per-agent tag (keyed by domain), patched `"low"` only when the escape valve fires — a hand-set string today, not yet a computed 0.0–1.0 score |
 
 ---
 
@@ -119,8 +118,8 @@ The triangle activates on:
 
 ### Phase 4 — Triangle
 - [x] `Supervisor` class — validates outputs, challenges decompositions, participates in consensus
-- [ ] Triangle consensus loop — any corner can reject or push back, decision confirmed on agreement
-- [ ] Escape valve — after 3 iterations emit best-effort output with confidence score
+- [x] Triangle consensus loop — reason-passing retries, capped at 3 total attempts per agent, reset independently per task
+- [x] Escape valve — after 3 failed attempts, tags `confidence["<domain>"] = "low"` and `consensus["<domain>"] = "partial"`; agents that reach acceptance are never tagged
 - [ ] Multi-agent run: all agents in parallel, triangle converges outputs
 
 #### Known issues fixed
@@ -129,12 +128,16 @@ The triangle activates on:
 - **P1 ✓** — Guard `cache_read_tokens` with `or 0` before accumulating in both supervisor and orchestrator.
 - **P2 ✓** — Orchestrator token tracking now accumulates via `current_tokens` pattern instead of overwriting.
 - **P3 ✓** — `temperature=0` on supervisor calls; `LLMClient.complete()` signature updated to accept `temperature`.
+- **P4 ✓** — `Agent.run()` gained optional `previous_answer`/`feedback` params (default `None`) so a retry can carry the Supervisor's rejection reason instead of blindly re-running the identical prompt.
+- **P5 ✓** — The retry-loop's `iteration` counter is now reset per task inside `for item in tasks:` — it was previously declared once per `run()` call and shared across every task, so a task needing retries silently starved every task after it of its own budget.
+- **P6 ✓** — `previous_answer`/`feedback` are read from memory (`agent_outputs[domain]`, `validation_results[domain]["reason"]`) rather than from the task-decomposition dict, which never carried those keys and raised `KeyError` on the first rejection.
 
 #### Consensus loop design notes
 
-- On retry, the rejection **reason** must be passed back to the agent as context — blind retries produce the same output.
+- Implemented in `Orchestrator.run()`: `MAX_LOOP_ITERATION = 2` plus the initial attempt outside the `while` loop caps every agent at exactly 3 total attempts, never a 4th. `_accept()` is a small shared helper (`validate()` + `TraceLogger.log()`) called both before the loop and on each iteration, so validation and logging stay in one place.
+- On retry, the rejection **reason** is passed back to the agent as context (`Agent.run(task, previous_answer, feedback)`) — blind retries no longer reproduce the same output.
 - Agents asking clarifying questions is valid professional behavior — but only works when there is a user in the loop to answer them. Until Phase 5 (conversational loop), the supervisor correctly rejects this because there is no mechanism to resolve the questions. When Phase 5 ships, update supervisor acceptance criteria to allow clarifying questions.
-- The trace logger (`warlock/trace_logger.py`) captures every validation event to disk — this data is the foundation for future fine-tuning of a cheaper supervisor model.
+- The trace logger (`warlock/trace_logger.py`) captures every iteration's validation event to disk, with the real iteration number (0, 1, 2) — this data is the foundation for future fine-tuning of a cheaper supervisor model.
 
 ### Phase 5 — Platform
 - [ ] CLI interface to submit problems to Warlock
@@ -167,8 +170,8 @@ Steps:
 - [ ] **Step 1 — log every run** → `warlock/eval/{metrics,run_logger,cases}.py`, embedding-F, `eval_runs/<date>.jsonl` (gitignored).
   - [x] Curated case suite drafted — `warlock/eval/cases.py`, 24 `EvalCase` entries (6 single-domain, 15 two-to-three-domain, 3 broad), each with minimal `expected_domains` and per-domain inclusion/exclusion reasoning (D6). Pending human review/correction of the ground-truth domain sets.
   - [x] Domain-boundary disputes surfaced by cases recorded in `warlock/eval/agent_contracts.md` — three entries: data_scientist ↔ ml_engineer (research vs. production cycle; handoff = a production artifact), ml_engineer ↔ devops_mlops (model vs. infra monitoring), data_engineer ↔ devops_mlops (dbt project readiness vs. workflow files; from md-15).
-  - [x] Build the logger — `metrics.py` (`coverage`, `routing_precision`, `acceptance_rate`, `output_fidelity` over real memory keys; embedding-F via the `_embedding()` seam using `all-MiniLM-L6-v2`), `run_logger.py` (read-only observer; A/F always, C/R only with a case, `has_case` flag, `iteration` count, append to `eval_runs/<date>.jsonl`, `label=null`). `log_run(m)` wired into `main.py`. Deps added: `numpy`, `sentence-transformers`.
-  - [ ] **Capture the baseline** (Session 3) — run the full 24-case suite through today's orchestrator, record baseline means of A, F, and the label distribution. This doubles as the Step-1 verify gate. `main.py` currently runs one cased single-domain smoke test (sd-05). ← next action
+  - [x] Build the logger — `metrics.py` (`coverage`, `routing_precision`, `acceptance_rate`, `output_fidelity` over real memory keys; embedding-F via the `_embedding()` seam using `all-MiniLM-L6-v2`), `run_logger.py` (read-only observer; A/F always, C/R only with a case, `has_case` flag, `iteration` count, append to `eval_runs/<date>.jsonl`, `label=null`). Deps added: `numpy`, `sentence-transformers`.
+  - [ ] **Capture the baseline** (Session 3) — ⏸ paused. `log_run()` and the cased-suite driver were unwired from `main.py` when the eval track was paused; `main.py` now runs a plain free-text problem. Resume by re-wiring the suite driver once the track is revisited.
 - [ ] Step 2 — label runs (LLM-judge bulk + human-verified sample)
 - [ ] Step 3 — train multinomial logistic regression; read `clf.coef_`
 - [ ] Step 4 — honest split + confusion matrix

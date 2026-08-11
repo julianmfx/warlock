@@ -3,7 +3,7 @@
 
 This document sequences the two open tracks — the **eval pipeline** (`eval_ml_plan.md`, D1–D8) and the **Phase 4 consensus loop** (`plan.md`) — and defines the test that closes each step. It is the session-planning source of truth: each session below is sized to be startable cold and finishable in one sitting.
 
-**Status update:** the eval track (Sessions 1–3, 5, 6+) is **paused** — it wasn't delivering signal worth its upkeep and was distracting from Phase 4. Session 4 (the consensus loop) is now the immediate next session; the eval sessions below are kept as-is for when the track is revisited.
+**Status update:** the eval track (Sessions 1–3, 5, 6+) is **paused** — it wasn't delivering signal worth its upkeep and was distracting from Phase 4. **Session 4 (the consensus loop) is now done** — see its section below. Its own eval sessions (3, 5, 6+) stay paused until the track is revisited; the remaining open Phase 4 item is the parallel multi-agent run (not part of Session 4's scope).
 
 ---
 
@@ -51,17 +51,19 @@ Neither track blocks the other's *construction* — both read only what already 
 **Do:** run the full suite through the current `main.py`/orchestrator; collect the `eval_runs/` rows. Optionally begin eval Step 2 labeling on this set (LLM-judge + human-verified sample, D3) to get a quality baseline, not just a process baseline.
 **Verify / done when:** a complete baseline dataset exists with a row per suite case; the numbers pass a sanity read — e.g. deliberately-broad-routing cases show `R < 1`, single-domain cases show `C=R=1.0`. **Record the baseline means** (`A`, `F`, and label distribution if labeled) — these are the targets the consensus loop must beat.
 
-### Session 4 — Build the consensus loop (Phase 4)
+### Session 4 — Build the consensus loop (Phase 4) — ✅ done
 **Goal:** replace the single blind retry with a real reason-passing loop + escape valve.
-**Do (per `plan.md` Phase 4):**
-- Cap at 3 iterations per agent; pass the rejection **reason** back to the agent each retry (blind retries reproduce the same output).
-- Log **every** iteration via `TraceLogger` (closes touch point 2).
-- After 3 failed iterations, tag the output `confidence: low`, `consensus=partial`, and continue (escape valve).
-**Verify / done when (functional tests):**
-- a deliberately-rejected output triggers a retry **with the reason present** in the agent's next context;
-- the iteration cap is enforced (never a 4th attempt);
-- the escape valve fires on persistent rejection and tags `confidence: low` / `consensus=partial`;
-- `TraceLogger` now shows iterations 1 and 2, not just 0.
+**Shipped (per `plan.md` Phase 4):**
+- Cap at 3 total attempts per agent (`MAX_LOOP_ITERATION = 2` + the initial attempt), reset independently per task.
+- The rejection **reason** is passed back to the agent each retry via `Agent.run(task, previous_answer, feedback)` — no longer blind.
+- Every iteration logged via `TraceLogger` with its real iteration number (closes touch point 2).
+- After 3 failed attempts, the escape valve tags `confidence["<domain>"] = "low"`, `consensus["<domain>"] = "partial"`, and the run continues to the next task.
+**Verified (functional tests, run against fake harnesses since no live LLM was needed):**
+- ✅ a deliberately-rejected output triggers a retry **with the reason present** in the agent's next context;
+- ✅ the iteration cap is enforced per-task (never a 4th attempt, and a task's budget is no longer starved by an earlier task's retries — a real bug caught and fixed along the way);
+- ✅ the escape valve fires only on persistent rejection and tags `confidence: low` / `consensus: partial`; agents accepted before the cap are never tagged;
+- ✅ `TraceLogger` now shows real iterations 0, 1, 2, not a hardcoded 0.
+**Not in scope for this session:** the parallel multi-agent run (`plan.md` Phase 4's last open checkbox) — today's `for item in tasks:` still runs agents sequentially.
 
 ### Session 5 — Re-measure: prove the loop earned its cost
 **Goal:** the falsifiable test of whether the consensus loop helped.

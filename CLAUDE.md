@@ -31,7 +31,7 @@ Four layers, built in order:
 
 1. **Orchestrator** (`warlock/orchestrator.py`) — decomposes the problem, routes to agents, manages lifecycle
 2. **Specialist Agents** (`warlock/agents/`) — one class per domain, each inherits from a base `Agent`; domains: `data_engineer`, `ml_engineer`, `analytics`, `devops_mlops`, `data_scientist`, `software_dev`
-3. **Shared Memory** (`warlock/memory.py`) — a key-value store (`problem_statement`, `task_decomposition`, `agent_outputs`, `iteration`); the only way agents share state
+3. **Shared Memory** (`warlock/memory.py`) — a key-value store (`problem_statement`, `task_decomposition`, `agent_outputs`, `validation_results`, `confidence`, `consensus`); the only way agents share state
 4. **Supervisor** (`warlock/supervisor.py`) — validates agent outputs, challenges decompositions, participates in triangle consensus (Phase 4)
 
 ## Core principles (from plan.md)
@@ -45,7 +45,7 @@ Four layers, built in order:
 
 ## Build sequence
 
-See `plan.md` for the phased checklist. Phases 1–3 are complete. Phase 4 is now the active focus: `Supervisor` ships (validates outputs, tracks tokens/timing); the consensus retry loop, escape valve, and parallel multi-agent run are the next things to build. Known P0–P3 issues are tracked in `plan.md` under Phase 4.
+See `plan.md` for the phased checklist. Phases 1–3 are complete. Phase 4's consensus retry loop and escape valve are now done: agents get up to 3 total attempts per task with the Supervisor's rejection reason passed back on each retry (`Agent.run(task, previous_answer, feedback)`), every iteration is logged via `TraceLogger`, and agents that never reach acceptance are tagged `confidence: low` / `consensus: partial` in memory. The one remaining Phase 4 item is the parallel multi-agent run — today's orchestrator still runs agents sequentially. Known P0–P6 issues are tracked in `plan.md` under Phase 4.
 
 A separate **evaluation track** is designed in `.specs/eval_ml_plan.md` (score each run on `[C, R, A, F]`, evolve a heuristic into a learned classifier) but is **paused** — it wasn't earning its upkeep and was distracting from Phase 4. The curated case suite (`warlock/eval/cases.py`) and read-only logger (`warlock/eval/metrics.py`, `warlock/eval/run_logger.py`) remain in the repo but are unwired from `main.py`; revisit per `.specs/next-steps.md` once the consensus loop is further along.
 

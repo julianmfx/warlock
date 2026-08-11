@@ -17,21 +17,21 @@ A multi-agent AI platform for Data, AI, Data Science, Data Engineering, Analytic
 
 ## This session
 
-**Built the eval logger — Session 2 of `.specs/next-steps.md` is done.** The curated suite drafted last session now has the read-only measurement code behind it. Warlock can now log a feature row for every run.
+**Paused the eval track, then built and verified the Phase 4 consensus loop (`.specs/next-steps.md` Session 4) end to end.**
 
-1. **Built `warlock/eval/metrics.py`** — the four metric functions (`coverage`, `routing_precision`, `acceptance_rate`, `output_fidelity`) computed over real memory keys (`task_decomposition`, `validation_results`, `agent_outputs`). F runs through a lazy `_embedding()` seam loading `sentence-transformers` `all-MiniLM-L6-v2`. `coverage`/`routing_precision` return `None` when `expected_domains` is absent.
-2. **Built `warlock/eval/run_logger.py`** — `log_run(memory, case=None, base_dir="eval_runs")`, a read-only observer that computes A/F always, C/R only when a case is given, sets `has_case`, captures an `iteration` count (hardcoded `0` today via `_max_iteration`, forward-compat for the consensus loop), embeds the raw outputs, sets `label=None`, and appends one JSON line to `eval_runs/<date>.jsonl`.
-3. **Wired `log_run(m)` into `main.py`** — one line after `orchestrator.run(...)`, before the log/summary prints.
-4. **Added dependencies** — `numpy>=2.4.6` and `sentence-transformers>=5.5.1` in `pyproject.toml` (and `uv.lock`).
-5. **Recorded a future touch point in `.specs/next-steps.md`** — the agent clarification loop: F/A must be computed on final output only, and `iteration` must reflect real clarification-round depth, once that loop lands.
-6. **Reworked the case suite (23 → 24)** — rewrote `sd-05` to a pure-ops deploy case and split the old dbt-CI/CD problem into the new two-domain `md-15`, surfacing the **third boundary contract** (`data_engineer ↔ devops_mlops`) in `agent_contracts.md`.
-7. **Switched `main.py` to a cased driver** — runs `sd-05` via `orchestrator.run(case.problem)` + `log_run(m, case=case)`, beginning Session 3 baseline capture / the Step-1 verify gate.
+1. **Paused the eval track** — the curated cases and logger weren't earning their upkeep and were distracting from Phase 4. Unwired `log_run()` and the cased-suite driver from `main.py` (back to a plain free-text problem), marked the track `⏸ paused` in `CLAUDE.md`/`plan.md`/`next-steps.md`. Nothing in `warlock/eval/` was deleted — `cases.py`, `metrics.py`, `run_logger.py`, `eval_runs/`, `traces/` all still exist, just unwired.
+2. **`Agent.run()` gained `previous_answer`/`feedback` params** (`warlock/agent.py`), both defaulting to `None`. When `feedback` is set, the message sent to the LLM includes the original problem, task, the agent's previous answer, and the Supervisor's rejection reason, asking it to improve on that basis. When absent, behavior is byte-for-byte the same as before (existing call sites unaffected).
+3. **`Orchestrator.run()` rebuilt the retry mechanism as a real loop** (`warlock/orchestrator.py`): `MAX_LOOP_ITERATION = 2` plus the initial attempt caps every agent at exactly 3 total attempts; `iteration` resets per task (was a bug during development — see below); `previous_answer`/`feedback` are read from memory (`agent_outputs`, `validation_results[...]["reason"]`) and passed into the retry call; a shared `_accept()` helper wraps `Supervisor.validate()` + `TraceLogger.log()` so both call sites (before the loop, and each iteration inside it) stay in sync.
+4. **Escape valve added** — after the loop exhausts all 3 attempts still rejected, `Orchestrator.run()` patches `confidence["<domain>"] = "low"` and `consensus["<domain>"] = "partial"` into memory. Agents that get accepted within the cap are never tagged.
+5. **Three real bugs caught and fixed during development, verified with fake-harness scripts (no live LLM needed) rather than trusting the diff by eye:**
+   - Missing default values (`previous_answer: None` used as a type annotation instead of `previous_answer=None`) broke every existing call site.
+   - The `iteration` counter was declared once per `run()` call, outside the per-task loop — later tasks in a multi-task decomposition inherited an already-elevated counter and lost retry budget (confirmed via a scripted supervisor: a second task got 1 attempt instead of 3).
+   - A later attempt to extract the shared `_accept()` helper briefly reintroduced two crashes (an out-of-scope `item` reference inside the new method, and a dropped `trace_logger = TraceLogger(run_id)` initializer) — both caught by re-running the same harness before moving on.
+6. **Verified end-to-end with fake memory/client/agent/supervisor harnesses** (not live API calls): accept-on-first-try still runs each agent exactly once; an always-rejecting supervisor drives every task to its own independent 3-attempt cap; `TraceLogger`'s on-disk JSONL shows real iteration numbers per task; a scripted supervisor confirmed the escape valve tags fire only on the agent that was never accepted, never on one that succeeded.
 
-**F definition (settled):** `output_fidelity` measures each agent's **assigned task** (`task_decomposition[i].task`) vs that agent's output, averaged across agents — "did each agent answer the task it was given?" This is a sharper per-agent relevance signal than the whole-problem embedding, which would blur across agents. D1 in `eval_ml_plan.md` was updated this session to make assigned-task-vs-output the canonical definition; the shipped code already matches.
+**Not done this session:** the parallel multi-agent run (`plan.md` Phase 4's last open checkbox) — `for item in tasks:` still runs agents one at a time.
 
-Uncommitted at session close: `main.py`, `pyproject.toml`, `uv.lock`, `.specs/next-steps.md` (modified), and the untracked `warlock/eval/metrics.py` + `warlock/eval/run_logger.py`.
-
-The active frontier is now eval **Session 3 — capture the baseline** (which doubles as the Step-1 verify gate). The Phase 4 consensus loop remains open, sequenced as Session 4, after the baseline.
+The active frontier is now **Phase 4's parallel multi-agent run**. The eval track (Sessions 3, 5, 6+) stays paused until explicitly revisited.
 
 ---
 
@@ -80,7 +80,7 @@ Orders the eval pipeline and the Phase 4 consensus loop into startable-cold sess
 2. **Trace-logger completeness** — `TraceLogger` records only iteration 0 today; the consensus loop closes that gap by logging every iteration.
 3. **Confidence score fusion** — once the eval *classifier* is trained (Step 3+), its `P(excellent/acceptable/poor)` replaces the hand-set `confidence: low` tag in the escape valve. This is where the two tracks merge.
 
-**Ordered sequence:** S1 draft suite → S2 build logger → S3 capture baseline → S4 build consensus loop → S5 re-measure → S6+ label → train → calibrate → fuse. **S1 and S2 are now done; S3 is the active frontier.** This session also added an open note on the **agent clarification loop**: when it lands, F and A must be computed on the final output only (not intermediate question rounds), and `iteration` must reflect real clarification-round depth.
+**Ordered sequence:** S1 draft suite → S2 build logger → S3 capture baseline → S4 build consensus loop → S5 re-measure → S6+ label → train → calibrate → fuse. **S1, S2, and S4 are done; S3/S5/S6+ (the eval-track sessions) are paused** — the active frontier is Phase 4's parallel multi-agent run, outside this S-track entirely. There's an open note on the **agent clarification loop**: when it lands, F and A must be computed on the final output only (not intermediate question rounds), and `iteration` must reflect real clarification-round depth.
 
 ### `warlock/memory.py` ✓ done — shared state bus
 
@@ -144,9 +144,9 @@ All Anthropic-specific logic lives here. `cache_control: ephemeral` is set on th
 
 **Caveat:** the Anthropic SDK can return `None` (not `0`) for `cache_read_input_tokens`. Guarded with `or 0` in supervisor/orchestrator accumulators (P1 fixed).
 
-### `warlock/agent.py` ✓ done — base Agent, token tracking live
+### `warlock/agent.py` ✓ done — base Agent, token tracking live, feedback-aware retries
 
-Provider-agnostic base class. Each `run()` reads `problem_statement`, calls `client.complete()` with the agent's `ROLE` as system prompt, writes its output to `agent_outputs[self.name]` and its usage to `token_spend[self.name]` in memory.
+Provider-agnostic base class. `run(task, previous_answer=None, feedback=None)` reads `problem_statement`, calls `client.complete()` with the agent's `ROLE` as system prompt, writes its output to `agent_outputs[self.name]` and its usage to `token_spend[self.name]` in memory. When `feedback` is supplied (a consensus-loop retry), the user message includes the original problem, task, `previous_answer`, and `feedback`, asking the agent to improve on that basis instead of blindly re-running the same prompt.
 
 ### `warlock/agents/data_engineer.py` ✓ done — first specialist agent
 
@@ -255,28 +255,36 @@ def log_run(memory, case: EvalCase | None = None, base_dir: str = "eval_runs"):
 - `label=None` — rows are unlabeled until eval Step 2.
 - `eval_runs/` is gitignored (D8).
 
-### `warlock/orchestrator.py` ✓ done — decompose, route, time, supervise
+### `warlock/orchestrator.py` ✓ done — decompose, route, time, supervise, consensus loop
 
 ```python
+MAX_LOOP_ITERATION = 2   # + the initial attempt = 3 total attempts, never a 4th
+
 class Orchestrator:
     def __init__(self, memory, client: LLMClient, model: str, supervisor=None):
         ...
 
     def register(self, agent): ...
     def decompose(self, problem): ...   # LLM → JSON array [{domain, task}, ...]
+    def _accept(self, trace_logger, problem, agent_name, task, output, iteration):
+        # shared helper: supervisor.validate() + trace_logger.log(), returns accepted
     def run(self, problem):
-        # writes problem_statement
+        # writes problem_statement; creates one TraceLogger per run (fresh UUID)
         # decompose(); record timing["orchestrator"] + token_spend["orchestrator"]
-        # for each item: route to registered agent, record timing[domain]
-        # if supervisor: validate(domain, task, output), accumulate timing["supervisor"]
+        # for each item: iteration = 0 (reset per task!); route to registered agent
+        #   if supervisor: _accept() once, then while not accepted and iteration < 2:
+        #     iteration += 1; re-run agent with previous_answer + feedback from memory; _accept() again
+        #   if still not accepted after the loop: patch confidence[domain]="low", consensus[domain]="partial"
+        #   accumulate timing["supervisor"]
 ```
 
 **Key concepts:**
 - Supervisor is optional — Orchestrator runs without one if not passed
 - `decompose()`'s defensive strip removes ```json ``` fences if the model emits them
-- Empty decomposition (`[]`) is a silent no-op — Supervisor will handle in the consensus loop
-- A `TraceLogger` is created per run with a fresh UUID `run_id`; logs every validation event
-- **Current behavior:** on rejection the agent is retried once (blind retry — P0 fixed). The full reason-passing 3-iteration loop is not yet built.
+- Empty decomposition (`[]`) is a silent no-op — Supervisor will handle in a future iteration
+- A `TraceLogger` is created per run with a fresh UUID `run_id`; logs every validation event with its real iteration number (0, 1, 2)
+- **Consensus loop (built this session):** each task gets its own independent 3-attempt budget; on rejection, the retry carries the Supervisor's real reason (`previous_answer`/`feedback` read from memory, not blind); if still rejected after 3 attempts, the escape valve tags `confidence`/`consensus` for that agent and the run moves on to the next task
+- **Still sequential:** `for item in tasks:` runs one agent at a time — the parallel multi-agent run is the one open Phase 4 item
 
 ### `warlock/supervisor.py` ✓ done
 
@@ -296,11 +304,11 @@ class Supervisor:
 
 ### `warlock/trace_logger.py` ✓ done — validation event recorder
 
-`TraceLogger` appends one JSONL record per validation event to `traces/<date>/<run_id>.jsonl`. Each record captures `run_id`, `timestamp`, `problem`, `agent`, `task`, `output`, `accepted`, `reason`, and `iteration`. Instantiated per run in `Orchestrator.run()` with a fresh `run_id` (UUID). The raw dataset for future fine-tuning of a cheaper supervisor model. Known gap: only iteration 0 is logged today — the blind retry's output is not yet recorded (fixed once the consensus loop lands). Distinct from the eval track's *per-run feature row* (`warlock/eval/run_logger.py`) — different grain, different purpose.
+`TraceLogger` appends one JSONL record per validation event to `traces/<date>/<run_id>.jsonl`. Each record captures `run_id`, `timestamp`, `problem`, `agent`, `task`, `output`, `accepted`, `reason`, and `iteration`. Instantiated per run in `Orchestrator.run()` with a fresh `run_id` (UUID). The raw dataset for future fine-tuning of a cheaper supervisor model. Every iteration (0, 1, 2) is now logged with its real number — the previous gap (only iteration 0 recorded) was closed by the consensus loop this session. Distinct from the eval track's *per-run feature row* (`warlock/eval/run_logger.py`, currently unwired/paused) — different grain, different purpose.
 
-### `main.py` ✓ done — wires the triangle (no consensus yet)
+### `main.py` ✓ done — wires the triangle, consensus loop live
 
-Registers all six agents, instantiates the Supervisor, wires it into the Orchestrator. This session the driver switched from the free-text churn problem (now commented out, with a bare `log_run(m)`) to a **cased eval run**: it picks `sd-05` from `SINGLE_DOMAIN`, runs `orchestrator.run(case.problem)`, then **`log_run(m, case=case)`** — the first cased row, and the start of Session 3 baseline capture / the Step-1 verify gate (a correctly-routed single-domain case should score `C=R=1.0`, `has_case=true`). Then prints the full memory log and the run summary.
+Registers all six agents, instantiates the Supervisor, wires it into the Orchestrator. Runs a single free-text problem (`"Build a churn prediction system for a SaaS product"`) through `orchestrator.run(...)`, then prints the full memory log and the run summary. The eval driver (`SINGLE_DOMAIN` case lookup + `log_run()`) was unwired this session when the eval track was paused — `orchestrator.run()` now exercises the real consensus loop (retries, escape valve) on every call, not just a blind single retry.
 
 ### `.gitignore` ✓ done
 
@@ -310,39 +318,23 @@ Ignores all `*.txt` audit dumps, the `traces/` directory, and (D8) the `eval_run
 
 ## What we are building next
 
-### Eval Session 3 — capture the baseline (active frontier)
+### Phase 4 — parallel multi-agent run (active frontier)
 
-The logger is built and wired, F is settled (assigned-task vs output per agent — D1 and code agree), and `main.py` already runs one cased single-domain smoke test (`sd-05`). Next: run the full 24-case suite through today's orchestrator and record the baseline. This **doubles as the Step-1 verify gate** from `eval_ml_plan.md` / `next-steps.md`.
+The consensus loop (reason-passing retries, per-task iteration cap, escape valve) is done and verified. The one remaining Phase 4 checkbox is running all agents for a decomposition **in parallel** instead of the current sequential `for item in tasks:`, with the triangle converging outputs. Needs design thought on: how per-task retry loops interleave when agents run concurrently, and whether `TraceLogger`/memory writes need any concurrency guard (today's `Memory` is a plain dict with no locking).
 
-**Capture the baseline:**
-- Run each `EvalCase` in `cases.py` through `orchestrator.run(case.problem)`, calling `log_run(m, case=case)` per run.
-- Record baseline **means of A and F** and the **label distribution** (labels can be process-only / null at this stage — A and F are enough to start).
-- These are the targets the consensus loop (Session 4) must later beat.
+Clarifying questions (agents emitting questions instead of deliverables) remain deferred to Phase 5 — they need a user in the loop to answer them, which doesn't exist yet.
 
-**Verify gate checks (from `next-steps.md` S2):**
-- every row has in-range `[A, F]`;
-- a **cased single-domain** problem routed correctly scores `C=R=1.0`, `has_case=true`;
-- an **uncased** run gives `C=R=null`, `has_case=false`, with A/F populated and in range;
-- raw outputs captured; `label=null`;
-- a hand-check of one row's arithmetic matches.
+### Eval track — paused, not scheduled
 
-### Phase 4 consensus loop (Session 4 — after baseline)
-
-Full retry loop replacing the current one-blind-retry in `orchestrator.py`:
-- Cap at 3 iterations per agent; pass the rejection **reason** back to the agent on each retry.
-- Log every iteration via `TraceLogger` (currently only iteration 0 — touch point 2). Update `_max_iteration` in `run_logger.py` to reflect real retry depth (touch point 1).
-- After 3 failed iterations, tag output `confidence: low`, `consensus=partial`, continue (escape valve).
-- Parallel multi-agent run once the retry loop is stable.
-- Clarifying questions deferred to Phase 5 (needs a user in the loop).
-- **Session 5 — re-measure:** re-run the suite, compare to the Session 3 baseline. A flat-quality / 3×-token result is a valid negative result.
+Session 3 (capture the baseline) and everything after it in `.specs/next-steps.md` stays paused until the eval track is explicitly revisited. See `project_eval_training_goal` memory / `.specs/plan.md`'s Evaluation Track section for the pause rationale.
 
 ---
 
 ## Known edge cases (Phase 4)
 
-- **Empty decomposition** — orchestrator returns `[]` silently when the problem doesn't match any domain. Will be handled by the consensus loop.
-- **Out-of-domain problems** — no feedback to the user when nothing runs. Same fix.
-- **Retry not logged** — `TraceLogger` is only called before the retry. The retried output is not recorded. Fixed in consensus loop.
+- **Empty decomposition** — orchestrator returns `[]` silently when the problem doesn't match any domain. Still open — not addressed by the consensus loop.
+- **Out-of-domain problems** — no feedback to the user when nothing runs. Same fix, still open.
+- ~~**Retry not logged**~~ — fixed this session. `TraceLogger` now logs every iteration (0, 1, 2) with the real number, not just the first attempt.
 
 ---
 
@@ -373,16 +365,16 @@ warlock/
     ├── cases.py           ✓ done — 24 EvalCase suite (6 sd / 15 md / 3 bd)
     ├── agent_contracts.md ✓ done — settled domain boundaries (ds ↔ mle, mle ↔ devops, de ↔ devops)
     ├── metrics.py         ✓ done — coverage, routing_precision, acceptance_rate, output_fidelity
-    └── run_logger.py      ✓ done — read-only per-run feature row → eval_runs/<date>.jsonl
+    └── run_logger.py      ✓ done — read-only per-run feature row → eval_runs/<date>.jsonl (⏸ unwired from main.py)
 constitution.md             ✓ done
 README.md                   ✓ done
 CLAUDE.md                   ✓ done
-main.py                     ✓ done — six agents + supervisor + log_run(m) wired
+main.py                     ✓ done — six agents + supervisor wired; consensus loop live; eval driver unwired
 .gitignore                  ✓ done — ignores *.txt, traces/, eval_runs/
 pyproject.toml              ✓ done — + numpy, sentence-transformers
-.specs/eval_ml_plan.md      ✓ done — evaluation system design, D1–D8 settled
+.specs/eval_ml_plan.md      ✓ done — evaluation system design, D1–D8 settled (⏸ track paused)
 .specs/next-steps.md        ✓ done — session sequencing for eval + consensus tracks
-                            ← next: capture the baseline (Session 3)
+                            ← next: Phase 4 parallel multi-agent run
 ```
 
 ---
