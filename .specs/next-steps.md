@@ -3,6 +3,8 @@
 
 This document sequences the two open tracks — the **eval pipeline** (`eval_ml_plan.md`, D1–D8) and the **Phase 4 consensus loop** (`plan.md`) — and defines the test that closes each step. It is the session-planning source of truth: each session below is sized to be startable cold and finishable in one sitting.
 
+**Status update:** the eval track (Sessions 1–3, 5, 6+) is **paused** — it wasn't delivering signal worth its upkeep and was distracting from Phase 4. Session 4 (the consensus loop) is now the immediate next session; the eval sessions below are kept as-is for when the track is revisited.
+
 ---
 
 ## The guiding principle
@@ -82,14 +84,14 @@ Once the baseline/loop comparison is in hand, continue the eval roadmap from `ev
 
 ## At-a-glance order and tests
 
-| # | Session | Track | Done when |
-|---|---|---|---|
-| 1 | Draft eval suite | eval | Human-reviewed `cases.py` committed |
-| 2 | Build logger | eval | Verify gate passes; rows correct & forward-compat |
-| 3 | Capture baseline | eval | Baseline means recorded (A, F, labels) |
-| 4 | Consensus loop | Phase 4 | Reason passed, cap enforced, escape valve + iter-logging |
-| 5 | Re-measure | both | A↑, F/labels hold-or-up, token cost vs. quality recorded |
-| 6+ | Label → train → calibrate → fuse | eval | Classifier feeds the confidence score |
+| # | Session | Track | Status | Done when |
+|---|---|---|---|---|
+| 1 | Draft eval suite | eval | ⏸ paused (done, shelved) | Human-reviewed `cases.py` committed |
+| 2 | Build logger | eval | ⏸ paused (done, unwired) | Verify gate passes; rows correct & forward-compat |
+| 3 | Capture baseline | eval | ⏸ paused | Baseline means recorded (A, F, labels) |
+| 4 | Consensus loop | Phase 4 | ▶ active — next up | Reason passed, cap enforced, escape valve + iter-logging |
+| 5 | Re-measure | both | ⏸ paused | A↑, F/labels hold-or-up, token cost vs. quality recorded |
+| 6+ | Label → train → calibrate → fuse | eval | ⏸ paused | Classifier feeds the confidence score |
 
 ---
 

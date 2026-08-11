@@ -151,9 +151,11 @@ The triangle activates on:
 
 ---
 
-## Evaluation Track (parallel to Phases 4–6)
+## Evaluation Track — ⏸ Paused
 
 Designed in full in `.specs/eval_ml_plan.md`. Measures whether a run's *process* and *output* are correct, and evolves from a hand-tuned heuristic into a learned classifier as labeled runs accumulate.
+
+**Paused:** the cases/logger weren't earning their upkeep and were pulling focus from Phase 4. `warlock/eval/*`, `eval_runs/`, and `traces/` stay in the repo as-is (nothing deleted); `main.py` no longer calls `log_run()`. The checklist below is left unchanged so the design work isn't lost — resume it per `.specs/next-steps.md` once the consensus loop has landed.
 
 - Per-run feature vector `x = [C, R, A, F]`: **C** coverage (routing recall), **R** routing precision, **A** supervisor acceptance rate, **F** output relevance (sentence-transformers cosine, each agent's assigned task vs. its output, averaged).
 - Three honest feature axes — process-conformance (C, R), self-report (A), output-relevance (F) — plus the ground-truth label `y ∈ {excellent, acceptable, poor}`. Rule: the set must contain ≥1 output-grounded feature (F).
